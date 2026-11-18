@@ -344,24 +344,34 @@ class Go2NodeFactory:
                 description='frame_id for the external cloud. Empty derives '
                             '<tf_prefix>/unilidar_lidar, which the mount transform '
                             'below supplies'),
-            # The mount geometry is the one thing here that cannot have a
-            # correct default: it describes where this particular sensor is
-            # bolted. Measure it. Everything downstream -- the shared z band,
-            # the range band, cross-robot registration -- is expressed in a
-            # gravity-aligned frame reached through this transform, so an
-            # unmeasured mount silently invalidates all of it.
+            # The mount geometry. The ROTATION is measured and confirmed
+            # (see docs/EXTERNAL_LIDAR.md, "What the live measurement showed"):
+            # the L2's own +z is up and its FOV runs horizon-to-zenith, and
+            # once the robot's stance tilt is subtracted the residual mount
+            # tilt measured 1.05 deg -- inside the uncertainty of the
+            # measurement itself, so identity is the right value to ship.
+            #
+            # The TRANSLATION is still a placeholder. It cannot be measured
+            # from this sensor: the FOV starts at the sensor's own horizon, so
+            # the L2 never sees the floor and has no reference for its own
+            # height. z: 0.15 implies a room 4.55 m tall, given the ceiling
+            # measured 4.082 m above the sensor and the floor 0.315 m below
+            # base_link. Measure it, or work it back from a known room height.
             DeclareLaunchArgument(
                 'unilidar_mount_xyz', default_value='0.0 0.0 0.15',
                 description='Sensor origin as "x y z" metres in <tf_prefix>/'
-                            'base_link. MEASURE THIS -- the default is a placeholder '
-                            'for a plate on the robot\'s back, not a calibration'),
+                            'base_link. MEASURE THIS -- it is a placeholder, not a '
+                            'calibration, and the L2 cannot measure it for you '
+                            'because its field of view never includes the floor'),
             DeclareLaunchArgument(
                 'unilidar_mount_ypr', default_value='0.0 0.0 0.0',
                 description='Sensor orientation as "yaw pitch roll" radians, the '
                             'order static_transform_publisher takes positionally. '
-                            'All zeros means upright and facing forward, which is '
-                            "the point of mounting it externally -- the Go2's "
-                            'factory lidar is the inverted one'),
+                            'All zeros means upright and facing forward. Confirmed '
+                            'against the ceiling plane on the live robot: level to '
+                            'about 1 deg once body stance is accounted for. Yaw is '
+                            'the unverified one -- it leaves no signature in a '
+                            'horizontal plane'),
             DeclareLaunchArgument(
                 'unilidar_fov_mask', default_value='false',
                 description='Run a fov_mask instance over the external cloud, '
@@ -816,6 +826,15 @@ class Go2NodeFactory:
                 # is NOT ground-projected here despite the name -- but naming
                 # base_link keeps the transform meaningful if that is ever
                 # fixed.
+                #
+                # Verified live: this appears on /tf_static as
+                # go2/base_link -> go2/unilidar_lidar, sole publisher of that
+                # edge. Note that base_link's own parent edge is NOT so clean
+                # -- odom -> base_link is published both by the driver on /tf
+                # at 17 Hz and, as a static identity, by robot_state_publisher
+                # from go2.urdf's fixed odom joint. Anything that resolves this
+                # sensor into a fixed frame crosses that contested edge; see
+                # docs/EXTERNAL_LIDAR.md.
                 arguments=[*mount_xyz, *mount_ypr,
                            self.config.frame('base_link'),
                            cloud_frame],

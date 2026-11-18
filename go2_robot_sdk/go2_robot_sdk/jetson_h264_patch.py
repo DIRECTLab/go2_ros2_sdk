@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import threading
 import fractions
 import numpy as np
@@ -22,14 +23,20 @@ class JetsonH264Decoder:
             "nvv4l2decoder ! "
             "nvvidconv ! "
             "video/x-raw,format=BGRx ! "
-            "appsink name=sink emit-signals=true max-buffers=2 drop=true"
+            "appsink name=sink emit-signals=true max-buffers=2 drop=true sync=false"
         )
         self._pipeline = Gst.parse_launch(pipeline_str)
         self._src = self._pipeline.get_by_name("src")
         self._sink = self._pipeline.get_by_name("sink")
         self._sink.connect("new-sample", self._on_sample)
-        self._pipeline.set_state(Gst.State.PLAYING)
+        self._bus = self._pipeline.get_bus()
+        if self._pipeline.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
+            raise RuntimeError(f"pipeline failed to start: {self._pop_error()}")
         self._pts = 0
+
+    def _pop_error(self):
+        msg = self._bus.pop_filtered(Gst.MessageType.ERROR)
+        return msg.parse_error()[0].message if msg else None
 
     def set_output(self, loop, output_q):
         """Call this once before decode() to enable async push."""
@@ -59,6 +66,9 @@ class JetsonH264Decoder:
         return Gst.FlowReturn.OK
 
     def decode(self, encoded_frame) -> list:
+        error = self._pop_error()
+        if error:
+            logging.getLogger(__name__).error(f"[JETSON PATCH] GStreamer error: {error}")
         self._pts = encoded_frame.timestamp
         buf = Gst.Buffer.new_wrapped(bytes(encoded_frame.data))
         buf.pts = encoded_frame.timestamp

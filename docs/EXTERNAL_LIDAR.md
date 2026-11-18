@@ -221,6 +221,88 @@ Both are parsed and their element count checked before they reach
 `static_transform_publisher`, because passing the wrong number of positional
 arguments to that node is a mistake this repo's launch files have made before.
 
+### What the live measurement showed
+
+Measured on the robot (2026-09-09) with the driver running, the robot standing
+still, in a room whose ceiling is 4.08 m above the sensor.
+
+The L2 cannot measure its own height. Its FOV is **horizon-to-zenith** in its
+own frame — sampling the view directions of 300k points gives
+`uz ∈ [0.005, 1.000]`, exactly the +z hemisphere — so it never sees the floor
+and has no reference for how high it is mounted. The large flat plane it *does*
+see (14 × 13 m, 113k points, normal within 1.4° of −z) is the **ceiling**.
+
+> Worth knowing if you try this yourself: a naive "ground plane" fit finds a
+> *wall* and reports a confident, wrong height. The first attempt here returned
+> 1.53 m by prefiltering on z, which is a horizontal axis for this sensor only
+> if you have already assumed the answer.
+
+**Rotation — confirmed, no change needed.** The ceiling normal gives the
+sensor's attitude relative to gravity; a plane through the four foot contact
+frames gives the *body's* attitude relative to the floor. The mount error is
+the difference, and most of the apparent tilt turned out to be the robot's
+stance:
+
+| | roll | pitch |
+|---|---|---|
+| body, from the foot plane | −1.57° | +0.22° |
+| sensor, from the ceiling | −0.87° ± 0.21° | +1.00° ± 0.12° |
+| **mount residual** | **+0.69°** | **+0.79°** |
+
+1.05° of residual tilt is inside the uncertainty of the two assumptions the
+measurement rests on — that the ceiling is level, and that all four feet are
+loaded on flat floor — so `unilidar_mount_ypr` ships as zeros rather than
+carrying a number that cannot be defended. The upright-on-top mounting is
+confirmed by the data.
+
+**Do not bake the stance tilt in.** It is the larger term, but it changes every
+time the robot re-stands, and joint states arrive at ~0.9 Hz. No static
+transform can track it.
+
+**Translation — still needs measuring.** Nothing in a horizontal plane
+constrains x, y or yaw, and nothing constrains z either without an external
+reference. If you know the room height *H*:
+
+```
+mount z = H − 4.082 − 0.315
+```
+
+— the ceiling sits 4.082 m ± 0.002 above the sensor, and the foot frames put the
+floor 0.315 m below `base_link`. The shipped default of `0.15` corresponds to
+H = 4.55 m. Yaw was attempted by matching wall azimuths against `/go2/scan` and
+**the result was discarded**: the L2's own wall normals disagreed with each
+other by up to 10° mod 90°, and `/go2/scan` carried only a few hundred points of
+clutter, since it derives from the floor-facing factory lidar. A yaw error that
+is wrong by a multiple of 90° is both easy to produce this way and hard to
+notice afterwards.
+
+### Competing authority on `odom → base_link`
+
+Found while checking the tree, and **more consequential than the mount
+rotation** — reported here, not fixed.
+
+`go2/odom → go2/base_link` is published **twice**:
+
+- by `go2_driver_node` on `/tf`, at 17 Hz, carrying the actual robot pose
+- by `robot_state_publisher` on `/tf_static`, as **identity**, because
+  `go2.urdf` declares a fixed joint from `odom` to `base_link`
+
+`go2/map → go2/odom` has the same problem: slam_toolbox publishes it at 20 Hz
+while the URDF's `map_joint` publishes a static identity.
+
+Static transforms are valid at *every* timestamp, so which one a lookup resolves
+is a matter of timing. A consumer that lands on the static edge silently loses
+the robot's pose and places every cloud at the origin. This is the same
+competing-authority shape [`FOV_MASK.md`](FOV_MASK.md) documents for the
+driver's IMU broadcast, and it sits directly on the path every external-lidar
+cloud must travel to reach a fixed frame — which is exactly what accumulation
+and cslam need.
+
+The fix is to delete the `odom → base_link` and `map → odom` fixed joints from
+`go2.urdf`; those frames belong to the driver and to slam_toolbox, not to the
+robot description. The URDF's `base_footprint_joint` comment shows the authors
+deliberately left the odom convention alone, so this has not been changed here.
+
 ### `base_link`, not `base_footprint`
 
 The mount is parented to `<tf_prefix>/base_link`, where the sensor is physically
@@ -459,8 +541,15 @@ the Go2's `base_footprint` is not on the ground.
 
 ```bash
 ros2 topic hz /go2/unilidar/cloud
+ros2 run tf2_ros tf2_echo go2/base_link go2/unilidar_lidar
 ros2 run tf2_tools view_frames
 ```
+
+`tf2_echo` is the quickest check that the mount transform is live and carrying
+the values you expect. Note that `tf2_echo` warns
+`Invalid frame ID "go2/base_link" ... frame does not exist` on its first
+iteration and then works — it is reporting its own empty buffer at startup, not
+a missing frame.
 
 With `unilidar_fov_mask:=true` there is a second topic to check, and `fov_mask`
 subscribes and publishes BEST_EFFORT — so `ros2 topic hz` reports nothing on it

@@ -14,6 +14,7 @@ from threading import Lock
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, QoSReliabilityPolicy, QoSHistoryPolicy
+from rcl_interfaces.msg import ParameterDescriptor
 from sensor_msgs.msg import PointCloud2
 from sensor_msgs_py import point_cloud2
 import open3d as o3d
@@ -117,7 +118,11 @@ class LidarToPointCloudNode(Node):
     
     def _declare_parameters(self) -> None:
         """Declare all node parameters"""
-        self.declare_parameter('robot_ip_lst', [])
+        # rclpy infers BYTE_ARRAY from the empty-list default and would then
+        # reject the STRING_ARRAY the launch file passes, so allow the type
+        # to be resolved from the value that is actually set.
+        self.declare_parameter(
+            'robot_ip_lst', [], ParameterDescriptor(dynamic_typing=True))
         self.declare_parameter('map_name', '3d_map')
         self.declare_parameter('map_save', 'true')
         self.declare_parameter('save_interval', 10.0)
@@ -144,27 +149,27 @@ class LidarToPointCloudNode(Node):
     
     def _setup_subscriptions(self) -> None:
         """Setup LiDAR data subscriptions"""
-        self.subscriptions = []
+        self._lidar_subscriptions = []
         
         if len(self.config.robot_ip_list) == 1:
             # Single robot mode
             subscription = self.create_subscription(
                 PointCloud2,
-                '/robot0/point_cloud2',
+                'point_cloud2',
                 self._lidar_callback,
                 self.qos_profile
             )
-            self.subscriptions.append(subscription)
+            self._lidar_subscriptions.append(subscription)
         else:
             # Multi-robot mode
             for i, _ in enumerate(self.config.robot_ip_list):
                 subscription = self.create_subscription(
                     PointCloud2,
-                    f'/robot{i}/point_cloud2',
+                    f'robot{i}/point_cloud2',
                     self._lidar_callback,
                     self.qos_profile
                 )
-                self.subscriptions.append(subscription)
+                self._lidar_subscriptions.append(subscription)
     
     def _setup_publishers(self) -> None:
         """Setup publishers for processed data"""

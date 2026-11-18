@@ -53,7 +53,9 @@ class WebRTCAdapter(IRobotDataReceiver, IRobotController):
             
             self.connections[robot_id] = conn
             await conn.connect()
-            await conn.disableTrafficSaving(True)
+            # Traffic saving is disabled in _on_validated instead: at this point
+            # the data channel is still "connecting", so publish() drops the
+            # request and the robot keeps throttling the video stream.
             
             logger.info(f"Connected to robot {robot_id} at {robot_ip}")
             
@@ -177,9 +179,18 @@ class WebRTCAdapter(IRobotDataReceiver, IRobotController):
         """Callback after connection validation"""
         try:
             if robot_id in self.connections:
+                conn = self.connections[robot_id]
                 for topic in RTC_TOPIC.values():
-                    self.connections[robot_id].data_channel.send(
+                    conn.data_channel.send(
                         json.dumps({"type": "subscribe", "topic": topic}))
+
+                # Only now is the data channel open, so this actually reaches
+                # the robot. Without it the robot throttles high-bandwidth
+                # streams and the video track dies after a few packets.
+                conn.publish(
+                    "",
+                    {"req_type": "disable_traffic_saving", "instruction": "on"},
+                    "rtc_inner_req")
             
             if self.on_validated_callback:
                 self.on_validated_callback(robot_id)
