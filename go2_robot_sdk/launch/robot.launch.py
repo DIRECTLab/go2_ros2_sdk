@@ -625,9 +625,13 @@ class Go2NodeFactory:
                 name='lidar_static_tf',
                 output='screen',
                 # x y z yaw pitch roll parent_frame child_frame
+                # Translation is the URDF radar joint. The rotation is that joint
+                # (rpy 0 2.8782 0) followed by a 242 deg turn about the sensor's own
+                # z, fitted against the floor plane over a 31 m walk
+                # (r2sflow tools/calib_lidar_yaw.py, median error 1.1 deg).
                 arguments=[
-                           '0.28945', '0', '0.45', # offset from base_link (adjust to match physical mount)
-                           '2.1', '-2.95', '0.23', # rotation (yaw pitch roll in radians)
+                           '0.28945', '0', '-0.046825',
+                           '-1.0965', '-0.1225', '-2.9079',
                            self.config.frame('base_link'),
                            self.config.frame('utlidar_lidar')],
             ),
